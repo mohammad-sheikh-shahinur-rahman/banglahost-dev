@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Diagnostics;
 using System.Linq;
 using BanglaHost.App.Services;
@@ -39,6 +39,9 @@ public sealed partial class SettingsPage : Page
         StartSvcToggle.IsOn   = cfg.StartServicesOnLaunch;
         TrayToggle.IsOn       = cfg.MinimizeToTray;
         AutoUpdateToggle.IsOn = cfg.AutoUpdate;
+        AutoVhostToggle.IsOn  = cfg.AutoVirtualHosts;
+        EcoModeToggle.IsOn    = cfg.EcoMode;
+        AutoBatteryToggle.IsOn = cfg.AutoBatterySaver;
         DashSizeBox.Value     = cfg.DashboardPageSize;
         SitesSizeBox.Value    = cfg.SitesPageSize;
         Version.Text = $"BanglaHost for Windows Â· {Updater.CurrentVersion}";
@@ -178,6 +181,35 @@ public sealed partial class SettingsPage : Page
     {
         if (_loading) return;
         var cfg = Config.Load(); cfg.MinimizeToTray = TrayToggle.IsOn; cfg.Save();
+    }
+
+    private void AutoVhost_Toggled(object sender, RoutedEventArgs e)
+    {
+        if (_loading) return;
+        var cfg = Config.Load();
+        cfg.AutoVirtualHosts = AutoVhostToggle.IsOn;
+        cfg.Save();
+        if (cfg.AutoVirtualHosts)
+        {
+            AutoVirtualHostService.Start(EngineHost.Instance.Engine);
+        }
+    }
+
+    private void EcoMode_Toggled(object sender, RoutedEventArgs e)
+    {
+        if (_loading) return;
+        var cfg = Config.Load();
+        cfg.EcoMode = EcoModeToggle.IsOn;
+        cfg.Save();
+        if (cfg.EcoMode) PowerHelper.TrimWorkingSet();
+    }
+
+    private void AutoBattery_Toggled(object sender, RoutedEventArgs e)
+    {
+        if (_loading) return;
+        var cfg = Config.Load();
+        cfg.AutoBatterySaver = AutoBatteryToggle.IsOn;
+        cfg.Save();
     }
 
     private void Flag_Toggled(object sender, RoutedEventArgs e)

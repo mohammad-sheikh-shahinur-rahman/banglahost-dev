@@ -49,6 +49,15 @@ public sealed partial class MainWindow : Window
         _tray.StopAllRequested    += () => BackgroundWork.RunGuarded(() => EngineHost.Instance.Engine.Stop("all"), "tray:StopAll");
         _tray.RestartAllRequested += () => BackgroundWork.RunGuarded(() => EngineHost.Instance.Engine.Restart("all"), "tray:RestartAll");
 
+        // Laragon-style Auto Virtual Hosts
+        AutoVirtualHostService.Start(EngineHost.Instance.Engine, (site, domain) =>
+        {
+            DispatcherQueue?.TryEnqueue(() =>
+            {
+                _tray.ShowBalloon("New Site Ready", $"{site} is now live at https://{domain}");
+            });
+        });
+
         // Close → hide to tray when "keep running" is on (Settings); otherwise really quit.
         AppWindow.Closing += (_, e) =>
         {
@@ -57,6 +66,7 @@ public sealed partial class MainWindow : Window
             // respond to the close, so the value is cached by a background refresh instead.
             if (_reallyQuit || !MinimizeToTrayCached)
             {
+                AutoVirtualHostService.Stop();
                 _tray.Dispose();
                 // JobManager.Shutdown() now returns immediately (the pid sweep continues on a
                 // pool thread), so the close is not blocked behind process teardown.
@@ -65,6 +75,7 @@ public sealed partial class MainWindow : Window
             }
             e.Cancel = true;
             AppWindow.Hide();
+            BackgroundWork.RunGuarded(PowerHelper.TrimWorkingSet, "TrimMemoryOnMinimize");
             if (!_trayHintShown)
             {
                 _trayHintShown = true;
@@ -237,7 +248,11 @@ public sealed partial class MainWindow : Window
     /// <summary>Autostart-at-login entry point: keep BanglaHost running in the tray ONLY. The window is
     /// never Activate()'d (so it never appears on screen and never gets a taskbar button), and we also
     /// Hide() it as a belt-and-suspenders. The tray icon is the only entry point until the user opens it.</summary>
-    public void StartHiddenInTray() => AppWindow.Hide();
+    public void StartHiddenInTray()
+    {
+        AppWindow.Hide();
+        BackgroundWork.RunGuarded(PowerHelper.TrimWorkingSet, "TrimMemoryOnStartHidden");
+    }
 
     private void ShowFromTray()
     {
@@ -250,6 +265,7 @@ public sealed partial class MainWindow : Window
     private void QuitApp()
     {
         _reallyQuit = true;
+        AutoVirtualHostService.Stop();
         _tray.Dispose();
         try { BanglaHost.Core.JobManager.Shutdown(); } catch { }
         Application.Current.Exit();

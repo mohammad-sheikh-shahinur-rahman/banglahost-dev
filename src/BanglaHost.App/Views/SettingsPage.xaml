@@ -1,4 +1,4 @@
-﻿<?xml version="1.0" encoding="utf-8"?>
+<?xml version="1.0" encoding="utf-8"?>
 <Page
     x:Class="BanglaHost.App.Views.SettingsPage"
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
@@ -79,6 +79,12 @@
                     <ToggleSwitch x:Name="TrayToggle" Header="Keep running in the system tray when the window is closed"
                                   OffContent="Off — closing the window quits BanglaHost" OnContent="On — sites stay up in the background" Toggled="Tray_Toggled"/>
                     <ToggleSwitch x:Name="AutoUpdateToggle" Header="Automatically check for updates" OffContent="Off" OnContent="On" Toggled="Flag_Toggled"/>
+                    <ToggleSwitch x:Name="AutoVhostToggle" Header="Auto Virtual Hosts (Laragon-style)"
+                                  OffContent="Off" OnContent="On — automatically creates http://folder.test &amp; SSL" Toggled="AutoVhost_Toggled"/>
+                    <ToggleSwitch x:Name="EcoModeToggle" Header="Resource Saver Mode (Eco Mode)"
+                                  OffContent="Off" OnContent="On — drops idle RAM and reduces CPU background polling" Toggled="EcoMode_Toggled"/>
+                    <ToggleSwitch x:Name="AutoBatteryToggle" Header="Auto Battery Saver on Laptop"
+                                  OffContent="Off" OnContent="On — automatically switches to Eco Mode when running on battery" Toggled="AutoBattery_Toggled"/>
                     <Border Height="1" Background="{ThemeResource DividerStrokeColorDefaultBrush}" Margin="0,4"/>
                     <StackPanel Orientation="Horizontal" Spacing="16">
                         <NumberBox x:Name="DashSizeBox" Header="Dashboard list — sites per page" Width="230"

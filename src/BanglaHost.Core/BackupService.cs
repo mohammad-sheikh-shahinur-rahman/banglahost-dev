@@ -556,14 +556,34 @@ public static class BackupService
 
         Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(outputPath))!);
 
+        var isGz = outputPath.EndsWith(".gz", StringComparison.OrdinalIgnoreCase);
+        var actualDumpPath = isGz ? Path.Combine(Path.GetTempPath(), $"bh_dump_{Guid.NewGuid():N}.sql") : outputPath;
+
         using var auth = MySqlAuthFile.Create("root", cfg.RootPassword, DbServer.Port);
-        var res = await RunDumpAsync(dumpExe, auth, dbName, outputPath, ct).ConfigureAwait(false);
+        var res = await RunDumpAsync(dumpExe, auth, dbName, actualDumpPath, ct).ConfigureAwait(false);
 
         if (!res.Ok)
         {
-            try { if (File.Exists(outputPath)) File.Delete(outputPath); } catch { }
+            try { if (File.Exists(actualDumpPath)) File.Delete(actualDumpPath); } catch { }
             var why = res.TimedOut ? $"timed out after {DbOpTimeoutMs / 60000} minutes" : FirstLine(res.StdErr);
             throw new BhException($"Failed to dump database '{dbName}': {why}");
+        }
+
+        if (isGz)
+        {
+            try
+            {
+                using (var src = new FileStream(actualDumpPath, FileMode.Open, FileAccess.Read))
+                using (var dest = new FileStream(outputPath, FileMode.Create, FileAccess.Write))
+                using (var gz = new System.IO.Compression.GZipStream(dest, System.IO.Compression.CompressionLevel.Optimal))
+                {
+                    await src.CopyToAsync(gz, ct).ConfigureAwait(false);
+                }
+            }
+            finally
+            {
+                try { if (File.Exists(actualDumpPath)) File.Delete(actualDumpPath); } catch { }
+            }
         }
     }
 
@@ -573,32 +593,96 @@ public static class BackupService
     public static async Task RestoreDatabaseAsync(
         string dbName, string sqlPath, Config cfg, CancellationToken ct = default)
     {
-        // The CREATE DATABASE below interpolates the name into SQL. Backtick-quoting alone is not a
-        // defence — a name containing a backtick closes the quote and the rest is executed. Validate.
         MySqlAuthFile.ValidIdentifier(dbName, "database name");
 
         if (!File.Exists(sqlPath)) throw new BhException($"SQL file not found: {sqlPath}");
 
+        var isGz = sqlPath.EndsWith(".gz", StringComparison.OrdinalIgnoreCase);
+        var actualSqlPath = sqlPath;
+        if (isGz)
+        {
+            actualSqlPath = Path.Combine(Path.GetTempPath(), $"bh_restore_{Guid.NewGuid():N}.sql");
+            using (var src = new FileStream(sqlPath, FileMode.Open, FileAccess.Read))
+            using (var gz = new System.IO.Compression.GZipStream(src, System.IO.Compression.CompressionMode.Decompress))
+            using (var dest = new FileStream(actualSqlPath, FileMode.Create, FileAccess.Write))
+            {
+                await gz.CopyToAsync(dest, ct).ConfigureAwait(false);
+            }
+        }
+
+        try
+        {
+            var engine = DbServer.ActiveEngine() ?? "mysql";
+            var mysqlExe = Tools.MysqlClientFor(engine);
+            if (mysqlExe == null || !File.Exists(mysqlExe))
+                throw new BhException($"mysql client not found for '{engine}'.");
+
+            using var auth = MySqlAuthFile.Create("root", cfg.RootPassword, DbServer.Port);
+
+            // 1. Ensure the database exists.
+            var createArgs = MySqlAuthFile.Apply(auth, "root", DbServer.Port);
+            createArgs.Add("-e");
+            createArgs.Add($"CREATE DATABASE IF NOT EXISTS `{dbName}`;");
+            var create = await ProcRunner.RunAsync(mysqlExe, createArgs, timeoutMs: 60_000, ct: ct).ConfigureAwait(false);
+            if (!create.Ok)
+                throw new BhException($"Could not create database '{dbName}': {FirstLine(create.StdErr)}");
+
+            // 2. Stream the dump into the client's stdin.
+            var importArgs = MySqlAuthFile.Apply(auth, "root", DbServer.Port);
+            importArgs.Add(dbName);
+            await ImportSqlFileAsync(mysqlExe, importArgs, actualSqlPath, dbName, ct).ConfigureAwait(false);
+        }
+        finally
+        {
+            if (isGz)
+            {
+                try { if (File.Exists(actualSqlPath)) File.Delete(actualSqlPath); } catch { }
+            }
+        }
+    }
+
+    /// <summary>
+    /// Syncs a remote MySQL database (e.g. from cPanel / VPS) into a local database in one click.
+    /// </summary>
+    public static async Task SyncRemoteDatabaseAsync(
+        string remoteHost, int remotePort, string remoteUser, string remotePassword,
+        string remoteDb, string localDb, Config cfg, Action<string>? log = null, CancellationToken ct = default)
+    {
+        MySqlAuthFile.ValidIdentifier(remoteDb, "remote database name");
+        MySqlAuthFile.ValidIdentifier(localDb, "local database name");
+
         var engine = DbServer.ActiveEngine() ?? "mysql";
-        var mysqlExe = Tools.MysqlClientFor(engine);
-        if (mysqlExe == null || !File.Exists(mysqlExe))
-            throw new BhException($"mysql client not found for '{engine}'.");
+        var dumpExe = Tools.MysqldumpExe(engine);
+        if (dumpExe == null || !File.Exists(dumpExe))
+            throw new BhException($"mysqldump not found for '{engine}'.");
 
-        using var auth = MySqlAuthFile.Create("root", cfg.RootPassword, DbServer.Port);
+        log?.Invoke($"Connecting to {remoteHost}:{remotePort} and dumping '{remoteDb}'…");
+        var tmpDump = Path.Combine(Path.GetTempPath(), $"remote_sync_{Guid.NewGuid():N}.sql");
 
-        // 1. Ensure the database exists.
-        var createArgs = MySqlAuthFile.Apply(auth, "root", DbServer.Port);
-        createArgs.Add("-e");
-        createArgs.Add($"CREATE DATABASE IF NOT EXISTS `{dbName}`;");
-        var create = await ProcRunner.RunAsync(mysqlExe, createArgs, timeoutMs: 60_000, ct: ct).ConfigureAwait(false);
-        if (!create.Ok)
-            throw new BhException($"Could not create database '{dbName}': {FirstLine(create.StdErr)}");
+        try
+        {
+            using var auth = MySqlAuthFile.Create(remoteUser, remotePassword, remotePort, remoteHost);
+            var args = MySqlAuthFile.Apply(auth, remoteUser, remotePort, remoteHost);
+            args.Add("--single-transaction");
+            args.Add("--quick");
+            args.Add($"--result-file={tmpDump}");
+            args.Add(remoteDb);
 
-        // 2. Stream the dump into the client's stdin. Streaming (rather than reading the whole file
-        //    into a string) matters: dumps are routinely hundreds of megabytes.
-        var importArgs = MySqlAuthFile.Apply(auth, "root", DbServer.Port);
-        importArgs.Add(dbName);
-        await ImportSqlFileAsync(mysqlExe, importArgs, sqlPath, dbName, ct).ConfigureAwait(false);
+            var res = await ProcRunner.RunAsync(dumpExe, args, timeoutMs: 600_000, ct: ct).ConfigureAwait(false);
+            if (!res.Ok)
+            {
+                var why = res.TimedOut ? "timed out" : FirstLine(res.StdErr);
+                throw new BhException($"Remote database export failed: {why}");
+            }
+
+            log?.Invoke($"Importing '{remoteDb}' into local database '{localDb}'…");
+            await RestoreDatabaseAsync(localDb, tmpDump, cfg, ct).ConfigureAwait(false);
+            log?.Invoke($"Successfully synced remote database '{remoteDb}' to local '{localDb}'!");
+        }
+        finally
+        {
+            try { if (File.Exists(tmpDump)) File.Delete(tmpDump); } catch { }
+        }
     }
 
     /// <summary>

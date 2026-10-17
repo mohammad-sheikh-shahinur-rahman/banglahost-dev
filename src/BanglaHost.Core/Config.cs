@@ -29,6 +29,9 @@ public sealed class Config
     [JsonPropertyName("apps_page_size")]      public int AppsPageSize { get; set; } = 15;
     [JsonPropertyName("auto_update")]              public bool AutoUpdate { get; set; } = true;
     [JsonPropertyName("start_services_on_launch")] public bool StartServicesOnLaunch { get; set; } = false;
+    [JsonPropertyName("auto_virtual_hosts")]       public bool AutoVirtualHosts { get; set; } = true;
+    [JsonPropertyName("eco_mode")]                 public bool EcoMode { get; set; } = false;
+    [JsonPropertyName("auto_battery_saver")]       public bool AutoBatterySaver { get; set; } = true;
     /// <summary>
     /// On-disk form of the root credential. New saves write "dpapi:&lt;base64&gt;"
     /// (DPAPI CurrentUser — B10); a legacy clear-text value is still accepted on

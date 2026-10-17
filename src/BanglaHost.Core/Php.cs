@@ -316,4 +316,57 @@ public static class Php
         }
         return list;
     }
+
+    /// <summary>
+    /// Read per-site PHP directives from the site document root's .user.ini file.
+    /// FastCGI/CGI automatically reads .user.ini on Windows per-directory.
+    /// </summary>
+    public static Dictionary<string, string> GetSitePhpSettings(string docRoot)
+    {
+        var result = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        if (string.IsNullOrWhiteSpace(docRoot) || !Directory.Exists(docRoot)) return result;
+
+        var userIni = Path.Combine(docRoot, ".user.ini");
+        if (!File.Exists(userIni)) return result;
+
+        try
+        {
+            foreach (var line in File.ReadAllLines(userIni))
+            {
+                var trimmed = line.Trim();
+                if (trimmed.StartsWith(';') || trimmed.StartsWith('#')) continue;
+                var eq = trimmed.IndexOf('=');
+                if (eq > 0)
+                {
+                    var k = trimmed[..eq].Trim();
+                    var v = trimmed[(eq + 1)..].Trim().Trim('"', '\'');
+                    result[k] = v;
+                }
+            }
+        }
+        catch { }
+        return result;
+    }
+
+    /// <summary>
+    /// Save per-site PHP directives into the site's .user.ini file without restarting PHP.
+    /// </summary>
+    public static void SaveSitePhpSettings(string docRoot, IDictionary<string, string> settings)
+    {
+        if (string.IsNullOrWhiteSpace(docRoot) || !Directory.Exists(docRoot)) return;
+        var userIni = Path.Combine(docRoot, ".user.ini");
+
+        var sb = new System.Text.StringBuilder();
+        sb.AppendLine("; BanglaHost per-site PHP settings");
+        sb.AppendLine("; Automatically applied by PHP-CGI without server restart");
+        sb.AppendLine();
+
+        foreach (var (k, v) in settings)
+        {
+            if (!string.IsNullOrWhiteSpace(k) && !string.IsNullOrWhiteSpace(v))
+                sb.AppendLine($"{k} = {v}");
+        }
+
+        File.WriteAllText(userIni, sb.ToString(), new System.Text.UTF8Encoding(false));
+    }
 }

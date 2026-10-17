@@ -48,6 +48,11 @@ public sealed partial class DashboardPage : Page
         EngineHost.Instance.LogAppended += OnLog;
         _timer.Tick += OnTimerTick;
         SiteList.Changed += OnSiteListChanged;
+        var cfg = Config.Load();
+        bool isBattery = PowerHelper.IsRunningOnBattery();
+        bool ecoActive = cfg.EcoMode || (cfg.AutoBatterySaver && isBattery);
+        _timer.Interval = ecoActive ? TimeSpan.FromSeconds(8) : TimeSpan.FromSeconds(2);
+        EcoBadge.Visibility = ecoActive ? Visibility.Visible : Visibility.Collapsed;
         _ = RefreshAsync();
         _timer.Start();
     }
@@ -118,7 +123,13 @@ public sealed partial class DashboardPage : Page
                     SystemMetrics.Disk(),
                     SystemMetrics.Network()), token);
 
-                await Task.WhenAll(snapTask, metricsTask).ConfigureAwait(true);
+                // Hard 2.5s ceiling: if a background task or loopback socket probe stalls on a slow/AV-locked
+                // machine, abandon this tick rather than freezing the UI thread awaiting it indefinitely.
+                var timeoutTask = Task.Delay(2500, token);
+                var allTask = Task.WhenAll(snapTask, metricsTask);
+                var completed = await Task.WhenAny(allTask, timeoutTask).ConfigureAwait(true);
+                if (completed != allTask) return;
+
                 snap = snapTask.Result;
                 metrics = metricsTask.Result;
             }
@@ -132,7 +143,15 @@ public sealed partial class DashboardPage : Page
         finally
         {
             try { _refreshGate.Release(); } catch { }
-            if (!token.IsCancellationRequested && _cts is not null) _timer.Start();
+            if (!token.IsCancellationRequested && _cts is not null)
+            {
+                var c = Config.Load();
+                bool bat = PowerHelper.IsRunningOnBattery();
+                bool eco = c.EcoMode || (c.AutoBatterySaver && bat);
+                _timer.Interval = eco ? TimeSpan.FromSeconds(8) : TimeSpan.FromSeconds(2);
+                EcoBadge.Visibility = eco ? Visibility.Visible : Visibility.Collapsed;
+                _timer.Start();
+            }
         }
     }
 
@@ -285,9 +304,9 @@ public sealed partial class DashboardPage : Page
     }
 
     // ── global ──
-    private async void StartAll_Click(object sender, RoutedEventArgs e)   { try { await Op(() => EngineHost.Instance.Engine.Start("all")); } catch (OperationCanceledException) { /* ignore */ } catch (Exception ex) { EngineHost.Instance.Append($"[ERROR] {ex.Message}"); await BanglaHost.App.Services.DialogQueue.ShowAsync(new Microsoft.UI.Xaml.Controls.ContentDialog { Title = "Error", Content = ex.Message, CloseButtonText = "OK", XamlRoot = this.XamlRoot }); } }
-    private async void StopAll_Click(object sender, RoutedEventArgs e)    { try { await Op(() => EngineHost.Instance.Engine.Stop("all")); } catch (OperationCanceledException) { /* ignore */ } catch (Exception ex) { EngineHost.Instance.Append($"[ERROR] {ex.Message}"); await BanglaHost.App.Services.DialogQueue.ShowAsync(new Microsoft.UI.Xaml.Controls.ContentDialog { Title = "Error", Content = ex.Message, CloseButtonText = "OK", XamlRoot = this.XamlRoot }); } }
-    private async void RestartAll_Click(object sender, RoutedEventArgs e) { try { await Op(() => EngineHost.Instance.Engine.Restart("all")); } catch (OperationCanceledException) { /* ignore */ } catch (Exception ex) { EngineHost.Instance.Append($"[ERROR] {ex.Message}"); await BanglaHost.App.Services.DialogQueue.ShowAsync(new Microsoft.UI.Xaml.Controls.ContentDialog { Title = "Error", Content = ex.Message, CloseButtonText = "OK", XamlRoot = this.XamlRoot }); } }
+    private async void StartAll_Click(object sender, RoutedEventArgs e)   { try { await Op(() => EngineHost.Instance.Engine.Start("all")); } catch (OperationCanceledException) { /* ignore */ } catch (Exception ex) { EngineHost.Instance.Append($"[ERROR] {ex.Message}"); if (this.XamlRoot != null) await BanglaHost.App.Services.DialogQueue.ShowAsync(new Microsoft.UI.Xaml.Controls.ContentDialog { Title = "Error", Content = ex.Message, CloseButtonText = "OK", XamlRoot = this.XamlRoot }); } }
+    private async void StopAll_Click(object sender, RoutedEventArgs e)    { try { await Op(() => EngineHost.Instance.Engine.Stop("all")); } catch (OperationCanceledException) { /* ignore */ } catch (Exception ex) { EngineHost.Instance.Append($"[ERROR] {ex.Message}"); if (this.XamlRoot != null) await BanglaHost.App.Services.DialogQueue.ShowAsync(new Microsoft.UI.Xaml.Controls.ContentDialog { Title = "Error", Content = ex.Message, CloseButtonText = "OK", XamlRoot = this.XamlRoot }); } }
+    private async void RestartAll_Click(object sender, RoutedEventArgs e) { try { await Op(() => EngineHost.Instance.Engine.Restart("all")); } catch (OperationCanceledException) { /* ignore */ } catch (Exception ex) { EngineHost.Instance.Append($"[ERROR] {ex.Message}"); if (this.XamlRoot != null) await BanglaHost.App.Services.DialogQueue.ShowAsync(new Microsoft.UI.Xaml.Controls.ContentDialog { Title = "Error", Content = ex.Message, CloseButtonText = "OK", XamlRoot = this.XamlRoot }); } }
 
     private void SetBtn(Button b, bool enabled, bool accent)
     {

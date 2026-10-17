@@ -29,7 +29,7 @@ public sealed class TrayIcon : IDisposable
     private const uint TPM_RIGHTBUTTON = 0x0002, TPM_RETURNCMD = 0x0100;
     private const int IDI_APPLICATION = 32512;
     private const int CMD_OPEN = 1, CMD_QUIT = 2, CMD_START = 3, CMD_STOP = 4, CMD_RESTART = 5;
-    private static readonly IntPtr HWND_MESSAGE = new(-3);
+    private const uint WS_POPUP = 0x80000000;
 
     private readonly WndProcDelegate _wndProc;   // kept alive so it isn't GC'd
     private readonly IntPtr _hwnd;
@@ -51,8 +51,11 @@ public sealed class TrayIcon : IDisposable
             lpszClassName = _className,
         };
         RegisterClass(ref wc);
-        _hwnd = CreateWindowEx(0, _className, "BanglaHostTray", 0, 0, 0, 0, 0,
-                               HWND_MESSAGE, IntPtr.Zero, wc.hInstance, IntPtr.Zero);
+        // Top-level unowned window (IntPtr.Zero parent, WS_POPUP style, 0x0 size) so SetForegroundWindow
+        // and TrackPopupMenu click-away dismissals work correctly. A message-only window (HWND_MESSAGE)
+        // cannot become foreground, causing the popup menu to stay permanently stuck and hang the UI thread.
+        _hwnd = CreateWindowEx(0, _className, "BanglaHostTray", WS_POPUP, 0, 0, 0, 0,
+                               IntPtr.Zero, IntPtr.Zero, wc.hInstance, IntPtr.Zero);
 
         var data = NewData(tooltip);
         data.uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP;
@@ -122,7 +125,7 @@ public sealed class TrayIcon : IDisposable
     {
         try
         {
-            RefreshSiteMenuCache();
+            System.Threading.Tasks.Task.Run(RefreshSiteMenuCache);
             _siteRefreshTimer = new System.Threading.Timer(
                 _ => RefreshSiteMenuCache(), null,
                 TimeSpan.FromSeconds(20), TimeSpan.FromSeconds(20));

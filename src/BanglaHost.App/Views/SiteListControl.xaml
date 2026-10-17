@@ -64,6 +64,7 @@
                                         <Button.Flyout>
                                             <MenuFlyout Placement="BottomEdgeAlignedRight">
                                                 <MenuFlyoutItem Text="Change PHP…" Tag="{x:Bind Name}" Click="ChangePhp_Click"/>
+                                                <MenuFlyoutItem Text="Site PHP Settings (.user.ini)…" Tag="{x:Bind Name}" Click="SitePhpSettings_Click"/>
                                                 <MenuFlyoutItem Text="Change root folder…" Tag="{x:Bind Name}" Click="ChangeRoot_Click"/>
                                                 <MenuFlyoutItem Text="Switch to nginx" Tag="{x:Bind Name}" Click="Nginx_Click"/>
                                                 <MenuFlyoutItem Text="Switch to apache" Tag="{x:Bind Name}" Click="Apache_Click"/>
@@ -75,6 +76,8 @@
                                                 <MenuFlyoutItem Text="Open in code editor" Tag="{x:Bind Name}" Click="CodeEditor_Click"/>
                                                 <MenuFlyoutItem Text="Open terminal here" Tag="{x:Bind Name}" Click="Terminal_Click"/>
                                                 <MenuFlyoutSeparator/>
+                                                <MenuFlyoutItem Text="Backup site database (.sql.gz)…" Tag="{x:Bind Name}" Click="BackupSiteDb_Click"/>
+                                                <MenuFlyoutItem Text="Restore site database…" Tag="{x:Bind Name}" Click="RestoreSiteDb_Click"/>
                                                 <MenuFlyoutItem Text="Clone site (Staging)" Tag="{x:Bind Name}" Click="Clone_Click"/>
                                                 <MenuFlyoutItem Text="Delete" Tag="{x:Bind Name}" Click="Remove_Click"/>
                                             </MenuFlyout>

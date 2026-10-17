@@ -334,22 +334,26 @@ public sealed partial class SitesPage : Page
     {
         try
         {
-            var box = new TextBox { PlaceholderText = "new project name (e.g. my-app)", Width = 300, CornerRadius = new CornerRadius(8) };
-            var typeBox = new ComboBox { Width = 300, SelectedIndex = 0, CornerRadius = new CornerRadius(8), Margin = new Thickness(0, 10, 0, 0) };
-            typeBox.Items.Add(new ComboBoxItem { Content = "WordPress" });
-            typeBox.Items.Add(new ComboBoxItem { Content = "Laravel" });
-            typeBox.Items.Add(new ComboBoxItem { Content = "React (Vite)" });
+            var box = new TextBox { PlaceholderText = "new project name (e.g. my-app)", Width = 320, CornerRadius = new CornerRadius(8) };
+            var typeBox = new ComboBox { Width = 320, SelectedIndex = 0, CornerRadius = new CornerRadius(8), Margin = new Thickness(0, 10, 0, 0) };
+            typeBox.Items.Add(new ComboBoxItem { Content = "WordPress (Latest + Auto DB Setup)" });
+            typeBox.Items.Add(new ComboBoxItem { Content = "Laravel (Composer + .env Setup)" });
+            typeBox.Items.Add(new ComboBoxItem { Content = "Next.js (React Framework)" });
+            typeBox.Items.Add(new ComboBoxItem { Content = "React (Vite + Fast Refresh)" });
+            typeBox.Items.Add(new ComboBoxItem { Content = "Vue (Vite + Composition API)" });
+            typeBox.Items.Add(new ComboBoxItem { Content = "PHP (Plain Clean Starter)" });
             
-            var panel = new StackPanel { Spacing = 5 };
+            var panel = new StackPanel { Spacing = 6 };
             panel.Children.Add(new TextBlock { Text = "Project Name", FontWeight = FontWeights.SemiBold });
             panel.Children.Add(box);
-            panel.Children.Add(new TextBlock { Text = "Framework", FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 10, 0, 0) });
+            panel.Children.Add(new TextBlock { Text = "Framework & CMS", FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 10, 0, 0) });
             panel.Children.Add(typeBox);
 
             var dlg = new ContentDialog
             {
-                Title = "Quick App Setup", Content = panel,
-                PrimaryButtonText = "Create", CloseButtonText = "Cancel",
+                Title = "1-Click Project Wizard", Content = panel,
+                PrimaryButtonText = "Create Project", CloseButtonText = "Cancel",
+                DefaultButton = ContentDialogButton.Primary,
                 XamlRoot = this.XamlRoot
             };
 
@@ -362,9 +366,19 @@ public sealed partial class SitesPage : Page
                 Busy.IsActive = true;
                 string? err = await EngineHost.Instance.Run(() => 
                 {
-                    if (selection == 0) BanglaHost.Core.ScaffoldService.CreateWordPress(name, BanglaHost.Core.Config.Load(), EngineHost.Instance.Engine, s => EngineHost.Instance.Append(s));
-                    else if (selection == 1) BanglaHost.Core.ScaffoldService.CreateLaravel(name, BanglaHost.Core.Config.Load(), EngineHost.Instance.Engine, s => EngineHost.Instance.Append(s));
-                    else if (selection == 2) BanglaHost.Core.ScaffoldService.CreateReact(name, BanglaHost.Core.Config.Load(), EngineHost.Instance.Engine, s => EngineHost.Instance.Append(s));
+                    var cfg = BanglaHost.Core.Config.Load();
+                    var eng = EngineHost.Instance.Engine;
+                    Action<string> log = str => EngineHost.Instance.Append(str);
+
+                    switch (selection)
+                    {
+                        case 0: BanglaHost.Core.ScaffoldService.CreateWordPress(name, cfg, eng, log); break;
+                        case 1: BanglaHost.Core.ScaffoldService.CreateLaravel(name, cfg, eng, log); break;
+                        case 2: BanglaHost.Core.ScaffoldService.CreateNextJs(name, cfg, eng, log); break;
+                        case 3: BanglaHost.Core.ScaffoldService.CreateReact(name, cfg, eng, log); break;
+                        case 4: BanglaHost.Core.ScaffoldService.CreateVue(name, cfg, eng, log); break;
+                        case 5: BanglaHost.Core.ScaffoldService.CreatePlainPhp(name, cfg, eng, log); break;
+                    }
                 });
                 Busy.IsActive = false;
                 
@@ -372,13 +386,26 @@ public sealed partial class SitesPage : Page
                 
                 if (err is not null)
                 {
-                    var errDlg = new ContentDialog { Title = "Failed", Content = err, CloseButtonText = "OK", XamlRoot = this.XamlRoot };
+                    var errDlg = new ContentDialog { Title = "Project Setup Failed", Content = err, CloseButtonText = "OK", XamlRoot = this.XamlRoot };
                     await BanglaHost.App.Services.DialogQueue.ShowAsync(errDlg);
                 }
                 else
                 {
-                    var successDlg = new ContentDialog { Title = "Success", Content = $"{name} created successfully!", CloseButtonText = "OK", XamlRoot = this.XamlRoot };
-                    await BanglaHost.App.Services.DialogQueue.ShowAsync(successDlg);
+                    var domain = $"{name}.{BanglaHost.Core.Config.Load().Tld}";
+                    var url = $"https://{domain}";
+                    var successDlg = new ContentDialog
+                    {
+                        Title = "Project Created \U0001F389",
+                        Content = $"{name} was created successfully!\nLive at: {url}\n\nWould you like to open it in your browser now?",
+                        PrimaryButtonText = "Open in browser",
+                        CloseButtonText = "Done",
+                        DefaultButton = ContentDialogButton.Primary,
+                        XamlRoot = this.XamlRoot
+                    };
+                    if (await BanglaHost.App.Services.DialogQueue.ShowAsync(successDlg) == ContentDialogResult.Primary)
+                    {
+                        Launch(url);
+                    }
                 }
             }
         }

@@ -558,6 +558,26 @@ public sealed partial class SiteListControl : UserControl
         urlRow.Children.Add(openBtn);
         root.Children.Add(urlRow);
 
+        // QR Code for instant mobile camera testing
+        try
+        {
+            var qrUrl = $"https://api.qrserver.com/v1/create-qr-code/?size=160x160&data={Uri.EscapeDataString(url)}";
+            var qrPanel = new StackPanel { Spacing = 6, HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(0, 10, 0, 0) };
+            qrPanel.Children.Add(new TextBlock
+            {
+                Text = "📱 Scan with phone camera to test live on mobile:",
+                FontSize = 12, Opacity = 0.8, HorizontalAlignment = HorizontalAlignment.Center
+            });
+            var qrImg = new Image
+            {
+                Source = new Microsoft.UI.Xaml.Media.Imaging.BitmapImage(new Uri(qrUrl)),
+                Width = 140, Height = 140, HorizontalAlignment = HorizontalAlignment.Center
+            };
+            qrPanel.Children.Add(qrImg);
+            root.Children.Add(qrPanel);
+        }
+        catch { }
+
         var dlg = new ContentDialog
         {
             Title = "Share \"" + name + "\" publicly",
@@ -575,6 +595,141 @@ public sealed partial class SiteListControl : UserControl
             Busy.IsActive = false;
             Changed?.Invoke(this, EventArgs.Empty);
         }
+    }
+
+    private async void SitePhpSettings_Click(object s, RoutedEventArgs e)
+    {
+        try
+        {
+            var name = Tag(s);
+            if (Row(name) is not { } row || this.XamlRoot is null) return;
+            var docRoot = row.Root;
+            if (string.IsNullOrEmpty(docRoot) || !System.IO.Directory.Exists(docRoot))
+            {
+                await Info("Directory not found", $"Site directory '{docRoot}' does not exist.");
+                return;
+            }
+
+            var current = BanglaHost.Core.Php.GetSitePhpSettings(docRoot);
+            current.TryGetValue("upload_max_filesize", out var curUpload); curUpload ??= "64M";
+            current.TryGetValue("post_max_size", out var curPost); curPost ??= "64M";
+            current.TryGetValue("memory_limit", out var curMem); curMem ??= "512M";
+            current.TryGetValue("max_execution_time", out var curTime); curTime ??= "300";
+            current.TryGetValue("display_errors", out var curErrors); var errorsOn = curErrors?.Equals("On", StringComparison.OrdinalIgnoreCase) == true;
+
+            var panel = new StackPanel { Spacing = 14, MinWidth = 380 };
+            panel.Children.Add(new TextBlock
+            {
+                Text = $"Configure per-site PHP directives for '{name}'. Changes are saved to .user.ini and take effect instantly with zero downtime.",
+                TextWrapping = TextWrapping.Wrap, Opacity = 0.8
+            });
+
+            var uploadBox = new ComboBox { Header = "Upload Max Filesize", HorizontalAlignment = HorizontalAlignment.Stretch, CornerRadius = new CornerRadius(8) };
+            foreach (var opt in new[] { "32M", "64M", "128M", "256M", "512M", "1G", "2G" }) uploadBox.Items.Add(opt);
+            uploadBox.SelectedItem = uploadBox.Items.Contains(curUpload) ? curUpload : "64M";
+            panel.Children.Add(uploadBox);
+
+            var memBox = new ComboBox { Header = "Memory Limit", HorizontalAlignment = HorizontalAlignment.Stretch, CornerRadius = new CornerRadius(8) };
+            foreach (var opt in new[] { "128M", "256M", "512M", "1024M", "2048M" }) memBox.Items.Add(opt);
+            memBox.SelectedItem = memBox.Items.Contains(curMem) ? curMem : "512M";
+            panel.Children.Add(memBox);
+
+            var timeBox = new ComboBox { Header = "Max Execution Time (seconds)", HorizontalAlignment = HorizontalAlignment.Stretch, CornerRadius = new CornerRadius(8) };
+            foreach (var opt in new[] { "30", "60", "120", "300", "600", "1200" }) timeBox.Items.Add(opt);
+            timeBox.SelectedItem = timeBox.Items.Contains(curTime) ? curTime : "300";
+            panel.Children.Add(timeBox);
+
+            var errToggle = new ToggleSwitch { Header = "Display Errors (debug mode)", IsOn = errorsOn };
+            panel.Children.Add(errToggle);
+
+            var optDialog = new ContentDialog
+            {
+                Title = $"PHP Settings — {name}",
+                Content = panel,
+                PrimaryButtonText = "Save settings",
+                CloseButtonText = "Cancel",
+                DefaultButton = ContentDialogButton.Primary,
+                XamlRoot = this.XamlRoot
+            };
+
+            if (await BanglaHost.App.Services.DialogQueue.ShowAsync(optDialog) == ContentDialogResult.Primary)
+            {
+                var upload = uploadBox.SelectedItem?.ToString() ?? "64M";
+                var mem = memBox.SelectedItem?.ToString() ?? "512M";
+                var time = timeBox.SelectedItem?.ToString() ?? "300";
+                var err = errToggle.IsOn ? "On" : "Off";
+
+                var settings = new Dictionary<string, string>
+                {
+                    ["upload_max_filesize"] = upload,
+                    ["post_max_size"] = upload,
+                    ["memory_limit"] = mem,
+                    ["max_execution_time"] = time,
+                    ["display_errors"] = err
+                };
+
+                BanglaHost.Core.Php.SaveSitePhpSettings(docRoot, settings);
+                await Info("Settings Saved", $"Updated .user.ini for {name}. Changes apply immediately on the next page refresh.");
+            }
+        }
+        catch (Exception ex) { BanglaHost.App.Services.CrashLogger.Log(ex, "SitePhpSettings"); }
+    }
+
+    private async void BackupSiteDb_Click(object s, RoutedEventArgs e)
+    {
+        try
+        {
+            var name = Tag(s);
+            if (string.IsNullOrEmpty(name)) return;
+            var defaultFile = $"{name}_backup_{DateTime.Now:yyyyMMdd_HHmmss}.sql.gz";
+            var savePath = await Picker.SaveFileAsync(defaultFile, "sql.gz", "Compressed SQL Dump (*.sql.gz)", "*.sql.gz");
+            if (string.IsNullOrEmpty(savePath)) return;
+
+            Busy.IsActive = true;
+            var err = await EngineHost.Instance.Run(() =>
+            {
+                BackupService.DumpDatabase(name, savePath, Config.Load());
+            });
+            Busy.IsActive = false;
+
+            if (err is not null) await Info("Backup Failed", err);
+            else await Info("Database Exported", $"Database for '{name}' was backed up to:\n{savePath}");
+        }
+        catch (Exception ex) { BanglaHost.App.Services.CrashLogger.Log(ex, "BackupSiteDb"); }
+    }
+
+    private async void RestoreSiteDb_Click(object s, RoutedEventArgs e)
+    {
+        try
+        {
+            var name = Tag(s);
+            if (string.IsNullOrEmpty(name)) return;
+
+            var filePath = await Picker.OpenFileAsync("SQL Dumps (*.sql, *.sql.gz)", "*.sql;*.sql.gz;*.gz");
+            if (string.IsNullOrEmpty(filePath)) return;
+
+            var confirm = new ContentDialog
+            {
+                Title = $"Restore database for '{name}'?",
+                Content = $"This will import SQL from:\n{filePath}\n\nExisting tables in database '{name}' will be replaced. Proceed?",
+                PrimaryButtonText = "Restore Now",
+                CloseButtonText = "Cancel",
+                DefaultButton = ContentDialogButton.Primary,
+                XamlRoot = this.XamlRoot
+            };
+            if (await BanglaHost.App.Services.DialogQueue.ShowAsync(confirm) != ContentDialogResult.Primary) return;
+
+            Busy.IsActive = true;
+            var err = await EngineHost.Instance.Run(() =>
+            {
+                BackupService.RestoreDatabase(name, filePath, Config.Load());
+            });
+            Busy.IsActive = false;
+
+            if (err is not null) await Info("Restore Failed", err);
+            else await Info("Database Restored", $"Database for '{name}' successfully restored from {System.IO.Path.GetFileName(filePath)}!");
+        }
+        catch (Exception ex) { BanglaHost.App.Services.CrashLogger.Log(ex, "RestoreSiteDb"); }
     }
 
     private async void ChangePhp_Click(object s, RoutedEventArgs e)

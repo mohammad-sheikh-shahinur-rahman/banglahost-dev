@@ -57,43 +57,29 @@ public partial class App : Application
         this.UnhandledException += (s, e) =>
         {
             BanglaHost.App.Services.CrashLogger.Log(e.Exception, "UI UnhandledException");
+            try { BanglaHost.App.Services.CrashLogger.WriteCrashBreadcrumb(e.Exception); } catch { }
+            BanglaHost.App.Services.CrashLogger.Flush();
 
             if (BanglaHost.App.Services.CrashLogger.DiagnosticMode)
             {
-                e.Handled = false;   // let WER capture it
+                e.Handled = false;   // developer diagnostic mode: let WER capture it
                 return;
             }
 
-            if (IsRecoverableUiException(e.Exception))
-            {
-                e.Handled = true;    // drop this one callback; the window stays usable
-                return;
-            }
-
-            // Unhandled by design: fault the process so the crash carries a stack.
-            try { BanglaHost.App.Services.CrashLogger.WriteCrashBreadcrumb(e.Exception); } catch { }
-            BanglaHost.App.Services.CrashLogger.Flush();
-            try { BanglaHost.Core.JobManager.Shutdown(); } catch { }   // don't orphan services on the way down
-            e.Handled = false;
+            // In production, keep the window and background services alive rather than terminating.
+            e.Handled = true;
         };
 
         AppDomain.CurrentDomain.UnhandledException += (s, e) =>
         {
             // NOTE: on .NET Core this handler CANNOT prevent termination — the runtime tears the
-            // process down as soon as it returns. It exists only to leave a breadcrumb. Anything
-            // that must survive has to be caught closer to the throw; background loops go through
-            // BackgroundWork.RunGuarded for that reason.
+            // process down as soon as it returns. It exists only to leave a forensic breadcrumb.
             if (e.ExceptionObject is Exception ex)
                 BanglaHost.App.Services.CrashLogger.Log(ex, e.IsTerminating ? "AppDomain UnhandledException (TERMINATING)" : "AppDomain UnhandledException");
             else
                 BanglaHost.App.Services.CrashLogger.Log(new Exception("Unknown non-CLR failure object"), "AppDomain UnhandledException (TERMINATING)");
             try { BanglaHost.App.Services.CrashLogger.WriteCrashBreadcrumb(e.ExceptionObject as Exception); } catch { }
             BanglaHost.App.Services.CrashLogger.Flush();
-            
-            if (e.IsTerminating)
-            {
-                Environment.FailFast("AppDomain.UnhandledException", e.ExceptionObject as Exception);
-            }
         };
 
         System.Threading.Tasks.TaskScheduler.UnobservedTaskException += (s, e) =>

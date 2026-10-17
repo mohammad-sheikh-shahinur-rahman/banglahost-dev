@@ -22,6 +22,14 @@
                     <TextBlock x:Name="SubTitle" Style="{StaticResource PageSubtitleStyle}" Text="Local web stack"/>
                 </StackPanel>
                 <StackPanel Orientation="Horizontal" Spacing="10" HorizontalAlignment="Right" VerticalAlignment="Center">
+                    <Border x:Name="EcoBadge" Visibility="Collapsed" CornerRadius="12" Padding="10,4" Margin="0,0,6,0"
+                            Background="#1A10B981" BorderBrush="#3310B981" BorderThickness="1"
+                            ToolTipService.ToolTip="Eco Mode is active — background resource usage throttled to keep PC light and save laptop battery.">
+                        <StackPanel Orientation="Horizontal" Spacing="6">
+                            <FontIcon Glyph="&#xEC0A;" FontSize="12" Foreground="#FF10B981"/>
+                            <TextBlock Text="Eco Mode" FontSize="11" FontWeight="SemiBold" Foreground="#FF10B981" VerticalAlignment="Center"/>
+                        </StackPanel>
+                    </Border>
                     <Button x:Name="StartBtn" Click="StartAll_Click" CornerRadius="20" Height="38" Style="{StaticResource AccentButtonStyle}">
                         <Button.Resources>
                             <SolidColorBrush x:Key="AccentButtonBackground" Color="#FF22C55E"/>

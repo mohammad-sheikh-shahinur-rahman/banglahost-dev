@@ -80,6 +80,9 @@ public static class Picker
     }
 
     public static Task<string?> SaveFileAsync(string defaultExtension, string filterName, string filterExt)
+        => SaveFileAsync("", defaultExtension, filterName, filterExt);
+
+    public static Task<string?> SaveFileAsync(string defaultFileName, string defaultExtension, string filterName, string filterExt)
     {
         if (BanglaHost.App.App.Window is null) return Task.FromResult<string?>(null);
         var hwnd = WinRT.Interop.WindowNative.GetWindowHandle(BanglaHost.App.App.Window);
@@ -88,6 +91,7 @@ public static class Picker
             var dialog = (IFileSaveDialog)new FileSaveDialog();
             dialog.SetOptions(FOS.FOS_FORCEFILESYSTEM | FOS.FOS_OVERWRITEPROMPT);
             dialog.SetDefaultExtension(defaultExtension);
+            if (!string.IsNullOrEmpty(defaultFileName)) dialog.SetFileName(defaultFileName);
             
             var filters = new COMDLG_FILTERSPEC[] { new COMDLG_FILTERSPEC { pszName = filterName, pszSpec = filterExt } };
             dialog.SetFileTypes(1, filters);

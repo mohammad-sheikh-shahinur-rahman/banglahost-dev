@@ -881,11 +881,12 @@ public sealed class Engine
     {
         var cfg = Config.Load();
         var enabled = Services.EnabledSet();          // one read, not 37 (D2)
-        var activeEngine = DbServer.ActiveEngine();   // one probe pair, not two (D3)
+        var hasDb = Services.Installed("mysql", cfg) || Services.Installed("mariadb", cfg);
+        var activeEngine = hasDb ? DbServer.ActiveEngine() : null;   // one probe pair, not two (D3)
         var services = Services.All.Select(s =>
         {
             var installed = Services.Installed(s.Key, cfg);
-            var running = IsRunning(s.Key, s.Role, cfg, activeEngine);
+            var running = installed && IsRunning(s.Key, s.Role, cfg, activeEngine);
             return new Service(s.Key, s.Role, installed, running, "", enabled.Contains(s.Key));
         }).ToList();
         return new Snapshot(services, ListSites(cfg));
@@ -923,23 +924,42 @@ public sealed class Engine
         using var budget = CancellationTokenSource.CreateLinkedTokenSource(ct);
         budget.CancelAfter(TimeSpan.FromMilliseconds(1200));
 
-        var activeEngineTask = Task.Run(() => DbServer.ActiveEngine(), budget.Token);
-        var runningTasks = Services.All.Select(s => Task.Run(() =>
+        // Only probe services that are actually installed. Probing ~35 uninstalled services
+        // across loopback on low-spec hardware or AV-monitored sockets starved the thread pool
+        // and caused recurring UI AppHangs.
+        var installedMap = Services.All.ToDictionary(s => s.Key, s => Services.Installed(s.Key, cfg));
+
+        Task<string?>? activeEngineTask = null;
+        if (installedMap.TryGetValue("mysql", out var myInst) && myInst ||
+            installedMap.TryGetValue("mariadb", out var maInst) && maInst)
         {
-            budget.Token.ThrowIfCancellationRequested();
-            return IsRunning(s.Key, s.Role, cfg, null);
-        }, budget.Token)).ToArray();
+            activeEngineTask = Task.Run(() => DbServer.ActiveEngine(), budget.Token);
+        }
+
+        var runningTasks = Services.All.Select(s =>
+        {
+            if (!installedMap[s.Key]) return Task.FromResult(false);
+            return Task.Run(() =>
+            {
+                budget.Token.ThrowIfCancellationRequested();
+                return IsRunning(s.Key, s.Role, cfg, null);
+            }, budget.Token);
+        }).ToArray();
 
         string? activeEngine = null;
-        try { activeEngine = await activeEngineTask.ConfigureAwait(false); }
-        catch (OperationCanceledException) when (!ct.IsCancellationRequested) { }
+        if (activeEngineTask != null)
+        {
+            try { activeEngine = await activeEngineTask.ConfigureAwait(false); }
+            catch (OperationCanceledException) when (!ct.IsCancellationRequested) { }
+        }
+
         var running = await Task.WhenAll(runningTasks).ConfigureAwait(false);
 
         // MySQL/MariaDB rows reflect the single ActiveEngine probe, not per-row probes.
         var services = Services.All.Select((s, i) =>
         {
             var r = (s.Key is "mysql" or "mariadb") ? activeEngine == s.Key : running[i];
-            return new Service(s.Key, s.Role, Services.Installed(s.Key, cfg), r, "", enabled.Contains(s.Key));
+            return new Service(s.Key, s.Role, installedMap[s.Key], r, "", enabled.Contains(s.Key));
         }).ToList();
         ct.ThrowIfCancellationRequested();
         var sites = await Task.Run(() => ListSites(cfg), ct).ConfigureAwait(false);

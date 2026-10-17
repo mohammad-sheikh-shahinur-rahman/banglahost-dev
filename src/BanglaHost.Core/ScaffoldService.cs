@@ -58,6 +58,7 @@ public static class ScaffoldService
         var phpVer = ProjectDetector.DetectPhpVersion(root);
         if (string.IsNullOrEmpty(phpVer)) phpVer = cfg.DefaultPhp;
         engine.SiteAdd(siteName, phpVer, root, cfg.DefaultWeb);
+        try { engine.Secure($"{siteName}.{cfg.Tld}"); } catch { }
         log($"[Scaffold] WordPress '{siteName}' is ready!");
     }
 
@@ -97,7 +98,7 @@ public static class ScaffoldService
                 content = Regex.Replace(content, @"^DB_USERNAME=.*", $"DB_USERNAME={user}", RegexOptions.Multiline);
                 content = Regex.Replace(content, @"^DB_PASSWORD=.*", $"DB_PASSWORD={pass}", RegexOptions.Multiline);
                 content = Regex.Replace(content, @"^DB_PORT=.*", $"DB_PORT={port}", RegexOptions.Multiline);
-                content = Regex.Replace(content, @"^APP_URL=.*", $"APP_URL=http://{siteName}.{cfg.Tld}", RegexOptions.Multiline);
+                content = Regex.Replace(content, @"^APP_URL=.*", $"APP_URL=https://{siteName}.{cfg.Tld}", RegexOptions.Multiline);
                 File.WriteAllText(envPath, content);
             }
         }
@@ -106,6 +107,7 @@ public static class ScaffoldService
         var phpVer = ProjectDetector.DetectPhpVersion(root);
         if (string.IsNullOrEmpty(phpVer)) phpVer = cfg.DefaultPhp;
         engine.SiteAdd(siteName, phpVer, Path.Combine(root, "public"), cfg.DefaultWeb);
+        try { engine.Secure($"{siteName}.{cfg.Tld}"); } catch { }
         log($"[Scaffold] Laravel '{siteName}' is ready!");
     }
 
@@ -135,7 +137,87 @@ public static class ScaffoldService
 
         log($"[Scaffold] Note: React apps are typically run with 'npm run dev' or built for static hosting. You can start it from the Terminal.");
         engine.SiteAdd(siteName, cfg.DefaultPhp, root, cfg.DefaultWeb);
+        try { engine.Secure($"{siteName}.{cfg.Tld}"); } catch { }
         log($"[Scaffold] React '{siteName}' is ready!");
+    }
+
+    public static void CreateVue(string siteName, Config cfg, Engine engine, Action<string> log)
+    {
+        var root = Path.Combine(cfg.SitesRoot, siteName);
+        if (Directory.Exists(root)) throw new BhException($"Directory {root} already exists.");
+
+        var nodeBin = Tools.NodeBinDir();
+        var npm = nodeBin != null ? Path.Combine(nodeBin, "npm.cmd") : null;
+        if (npm == null || !File.Exists(npm)) throw new BhException("Node.js/NPM is required to install Vue. Please install Node.js from the Services page.");
+
+        log($"[Scaffold] Running npm create vite@latest {siteName} -- --template vue ...");
+        var vite = ProcRunner.Run(SystemExe.Cmd,
+            new[] { "/d", "/c", $"\"{npm}\" create vite@latest \"{siteName}\" --yes -- --template vue" },
+            workingDir: cfg.SitesRoot, timeoutMs: 600_000);
+        if (!vite.Ok) throw new BhException($"Vite failed: {vite.StdErr.Split('\n').FirstOrDefault()}");
+
+        log($"[Scaffold] Installing Vue dependencies (npm install)...");
+        var inst = ProcRunner.Run(SystemExe.Cmd,
+            new[] { "/d", "/c", $"\"{npm}\" install" },
+            workingDir: root, timeoutMs: 600_000);
+        if (!inst.Ok) log($"[Scaffold] npm install reported: {inst.StdErr.Split('\n').FirstOrDefault()}");
+
+        engine.SiteAdd(siteName, cfg.DefaultPhp, root, cfg.DefaultWeb);
+        try { engine.Secure($"{siteName}.{cfg.Tld}"); } catch { }
+        log($"[Scaffold] Vue '{siteName}' is ready!");
+    }
+
+    public static void CreateNextJs(string siteName, Config cfg, Engine engine, Action<string> log)
+    {
+        var root = Path.Combine(cfg.SitesRoot, siteName);
+        if (Directory.Exists(root)) throw new BhException($"Directory {root} already exists.");
+
+        var nodeBin = Tools.NodeBinDir();
+        var npx = nodeBin != null ? Path.Combine(nodeBin, "npx.cmd") : null;
+        if (npx == null || !File.Exists(npx)) throw new BhException("Node.js/NPX is required to install Next.js. Please install Node.js from the Services page.");
+
+        log($"[Scaffold] Running npx create-next-app@latest {siteName} ...");
+        var next = ProcRunner.Run(SystemExe.Cmd,
+            new[] { "/d", "/c", $"\"{npx}\" create-next-app@latest \"{siteName}\" --yes --js --eslint --no-tailwind --no-src-dir --no-app --no-import-alias" },
+            workingDir: cfg.SitesRoot, timeoutMs: 600_000);
+        if (!next.Ok) throw new BhException($"create-next-app failed: {next.StdErr.Split('\n').FirstOrDefault()}");
+
+        engine.SiteAdd(siteName, cfg.DefaultPhp, root, cfg.DefaultWeb);
+        try { engine.Secure($"{siteName}.{cfg.Tld}"); } catch { }
+        log($"[Scaffold] Next.js '{siteName}' is ready!");
+    }
+
+    public static void CreatePlainPhp(string siteName, Config cfg, Engine engine, Action<string> log)
+    {
+        var root = Path.Combine(cfg.SitesRoot, siteName);
+        if (Directory.Exists(root)) throw new BhException($"Directory {root} already exists.");
+        Directory.CreateDirectory(root);
+
+        var indexHtml = $@"<!DOCTYPE html>
+<html lang=""en"">
+<head>
+    <meta charset=""UTF-8"">
+    <title>{siteName} - BanglaHost</title>
+    <style>
+        body {{ font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; display: flex; justify-content: center; align-items: center; min-height: 100vh; margin: 0; background: #0f172a; color: #f8fafc; }}
+        .card {{ background: #1e293b; padding: 2.5rem; border-radius: 1rem; box-shadow: 0 10px 25px -5px rgba(0,0,0,0.5); text-align: center; max-width: 500px; border: 1px solid #334155; }}
+        h1 {{ margin-top: 0; color: #38bdf8; }}
+        .badge {{ display: inline-block; padding: 0.25rem 0.75rem; border-radius: 9999px; font-size: 0.875rem; font-weight: 600; background: #0284c7; color: white; margin-bottom: 1rem; }}
+        p {{ color: #94a3b8; line-height: 1.6; }}
+    </style>
+</head>
+<body>
+    <div class=""card"">
+        <span class=""badge"">BanglaHost Local Web Server</span>
+        <h1>Welcome to {siteName}!</h1>
+        <p>PHP <?php echo phpversion(); ?> is actively serving this project from:<br><code>{root}</code></p>
+    </div>
+</body>
+</html>";
+        File.WriteAllText(Path.Combine(root, "index.php"), indexHtml);
+        engine.SiteAdd(siteName, cfg.DefaultPhp, root, cfg.DefaultWeb);
+        try { engine.Secure($"{siteName}.{cfg.Tld}"); } catch { }
+        log($"[Scaffold] PHP Project '{siteName}' is ready!");
     }
 
     /// <summary>

@@ -158,4 +158,168 @@ public sealed partial class DatabaseExplorerPage : Page
     {
         if (this.FindName("ExecuteBtn") is Button b) b.IsEnabled = on;
     }
+
+    private async void ExportDb_Click(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            if (string.IsNullOrEmpty(_currentDb))
+            {
+                if (this.XamlRoot != null)
+                    await DialogQueue.ShowAsync(new ContentDialog { Title = "No Database Selected", Content = "Please click a database in the list first.", CloseButtonText = "OK", XamlRoot = this.XamlRoot });
+                return;
+            }
+
+            var defaultName = $"{_currentDb}_{DateTime.Now:yyyyMMdd_HHmmss}.sql.gz";
+            var savePath = await Picker.SaveFileAsync(defaultName, "sql.gz", "Compressed SQL Dump (*.sql.gz)", "*.sql.gz");
+            if (string.IsNullOrEmpty(savePath)) return;
+
+            ResultBox.Text = $"Exporting database '{_currentDb}' to {savePath}…";
+            var err = await EngineHost.Instance.Run(() =>
+            {
+                BackupService.DumpDatabase(_currentDb, savePath, Config.Load());
+            });
+
+            if (err is not null)
+            {
+                ResultBox.Text = $"Export failed: {err}";
+                if (this.XamlRoot != null)
+                    await DialogQueue.ShowAsync(new ContentDialog { Title = "Export Failed", Content = err, CloseButtonText = "OK", XamlRoot = this.XamlRoot });
+            }
+            else
+            {
+                ResultBox.Text = $"Successfully exported '{_currentDb}' to {savePath}!";
+                if (this.XamlRoot != null)
+                    await DialogQueue.ShowAsync(new ContentDialog { Title = "Export Complete", Content = $"Database '{_currentDb}' saved to:\n{savePath}", CloseButtonText = "OK", XamlRoot = this.XamlRoot });
+            }
+        }
+        catch (Exception ex) { BanglaHost.App.Services.CrashLogger.Log(ex, "ExportDb"); }
+    }
+
+    private async void ImportDb_Click(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            if (string.IsNullOrEmpty(_currentDb))
+            {
+                if (this.XamlRoot != null)
+                    await DialogQueue.ShowAsync(new ContentDialog { Title = "No Database Selected", Content = "Please click a database in the list first.", CloseButtonText = "OK", XamlRoot = this.XamlRoot });
+                return;
+            }
+
+            var filePath = await Picker.OpenFileAsync("SQL Dumps (*.sql, *.sql.gz)", "*.sql;*.sql.gz;*.gz");
+            if (string.IsNullOrEmpty(filePath)) return;
+
+            var confirm = new ContentDialog
+            {
+                Title = $"Import into '{_currentDb}'?",
+                Content = $"This will import SQL tables and data from:\n{filePath}\n\nExisting tables with the same names may be overwritten. Proceed?",
+                PrimaryButtonText = "Import Now",
+                CloseButtonText = "Cancel",
+                DefaultButton = ContentDialogButton.Primary,
+                XamlRoot = this.XamlRoot
+            };
+            if (await DialogQueue.ShowAsync(confirm) != ContentDialogResult.Primary) return;
+
+            ResultBox.Text = $"Importing {Path.GetFileName(filePath)} into '{_currentDb}'…";
+            var err = await EngineHost.Instance.Run(() =>
+            {
+                BackupService.RestoreDatabase(_currentDb, filePath, Config.Load());
+            });
+
+            if (err is not null)
+            {
+                ResultBox.Text = $"Import failed: {err}";
+                if (this.XamlRoot != null)
+                    await DialogQueue.ShowAsync(new ContentDialog { Title = "Import Failed", Content = err, CloseButtonText = "OK", XamlRoot = this.XamlRoot });
+            }
+            else
+            {
+                ResultBox.Text = $"Successfully imported {Path.GetFileName(filePath)} into '{_currentDb}'!";
+                DbList_SelectionChanged(this, null!);
+                if (this.XamlRoot != null)
+                    await DialogQueue.ShowAsync(new ContentDialog { Title = "Import Complete", Content = $"Data successfully imported into '{_currentDb}'.", CloseButtonText = "OK", XamlRoot = this.XamlRoot });
+            }
+        }
+        catch (Exception ex) { BanglaHost.App.Services.CrashLogger.Log(ex, "ImportDb"); }
+    }
+
+    private async void SyncRemote_Click(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            if (string.IsNullOrEmpty(_currentDb))
+            {
+                if (this.XamlRoot != null)
+                    await DialogQueue.ShowAsync(new ContentDialog { Title = "No Database Selected", Content = "Please click a local database in the list first to sync into.", CloseButtonText = "OK", XamlRoot = this.XamlRoot });
+                return;
+            }
+
+            var hostBox = new TextBox { PlaceholderText = "remote host or IP (e.g. 198.51.100.1)", Width = 340, CornerRadius = new CornerRadius(8) };
+            var portBox = new NumberBox { Value = 3306, Minimum = 1, Maximum = 65535, Width = 120, CornerRadius = new CornerRadius(8), SpinButtonPlacementMode = NumberBoxSpinButtonPlacementMode.Compact };
+            var userBox = new TextBox { PlaceholderText = "remote DB username", Width = 340, CornerRadius = new CornerRadius(8) };
+            var passBox = new PasswordBox { PlaceholderText = "remote DB password", Width = 340, CornerRadius = new CornerRadius(8) };
+            var rdbBox  = new TextBox { Text = _currentDb, PlaceholderText = "remote database name", Width = 340, CornerRadius = new CornerRadius(8) };
+
+            var panel = new StackPanel { Spacing = 8 };
+            panel.Children.Add(new TextBlock { Text = $"Sync Remote to Local '{_currentDb}'", FontWeight = Microsoft.UI.Text.FontWeights.SemiBold });
+            panel.Children.Add(new TextBlock { Text = "Host / Server IP", FontSize = 12, Opacity = 0.8 });
+            panel.Children.Add(hostBox);
+            panel.Children.Add(new TextBlock { Text = "Port", FontSize = 12, Opacity = 0.8 });
+            panel.Children.Add(portBox);
+            panel.Children.Add(new TextBlock { Text = "Remote User", FontSize = 12, Opacity = 0.8 });
+            panel.Children.Add(userBox);
+            panel.Children.Add(new TextBlock { Text = "Remote Password", FontSize = 12, Opacity = 0.8 });
+            panel.Children.Add(passBox);
+            panel.Children.Add(new TextBlock { Text = "Remote Database Name", FontSize = 12, Opacity = 0.8 });
+            panel.Children.Add(rdbBox);
+
+            var dlg = new ContentDialog
+            {
+                Title = "Remote Database Sync (cPanel / VPS)",
+                Content = panel,
+                PrimaryButtonText = "Start Sync",
+                CloseButtonText = "Cancel",
+                DefaultButton = ContentDialogButton.Primary,
+                XamlRoot = this.XamlRoot
+            };
+
+            if (await DialogQueue.ShowAsync(dlg) == ContentDialogResult.Primary)
+            {
+                var rHost = hostBox.Text.Trim();
+                var rPort = (int)portBox.Value;
+                var rUser = userBox.Text.Trim();
+                var rPass = passBox.Password;
+                var rDb   = rdbBox.Text.Trim();
+
+                if (string.IsNullOrEmpty(rHost) || string.IsNullOrEmpty(rUser) || string.IsNullOrEmpty(rDb))
+                {
+                    if (this.XamlRoot != null)
+                        await DialogQueue.ShowAsync(new ContentDialog { Title = "Invalid Input", Content = "Host, User, and Remote Database name are required.", CloseButtonText = "OK", XamlRoot = this.XamlRoot });
+                    return;
+                }
+
+                ResultBox.Text = $"Syncing from {rHost}:{rPort} database '{rDb}' into local '{_currentDb}'…";
+                var err = await EngineHost.Instance.Run(() =>
+                {
+                    BackupService.SyncRemoteDatabaseAsync(rHost, rPort, rUser, rPass, rDb, _currentDb, Config.Load(), s => EngineHost.Instance.Append(s)).GetAwaiter().GetResult();
+                });
+
+                if (err is not null)
+                {
+                    ResultBox.Text = $"Remote sync failed: {err}";
+                    if (this.XamlRoot != null)
+                        await DialogQueue.ShowAsync(new ContentDialog { Title = "Sync Failed", Content = err, CloseButtonText = "OK", XamlRoot = this.XamlRoot });
+                }
+                else
+                {
+                    ResultBox.Text = $"Successfully synced remote '{rDb}' into local '{_currentDb}'!";
+                    DbList_SelectionChanged(this, null!);
+                    if (this.XamlRoot != null)
+                        await DialogQueue.ShowAsync(new ContentDialog { Title = "Sync Complete \U0001F389", Content = $"Remote database '{rDb}' was successfully downloaded and imported into local '{_currentDb}'.", CloseButtonText = "OK", XamlRoot = this.XamlRoot });
+                }
+            }
+        }
+        catch (Exception ex) { BanglaHost.App.Services.CrashLogger.Log(ex, "SyncRemote"); }
+    }
 }

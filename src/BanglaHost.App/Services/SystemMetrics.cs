@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.IO;
 using System.Linq;
 using System.Net.NetworkInformation;
@@ -11,20 +11,47 @@ public static class SystemMetrics
 {
     private static ulong _prevIdle, _prevKernel, _prevUser;
     private static long _prevRx, _prevTx, _prevNetTick;
+    private static NetworkInterface[]? _cachedInterfaces;
+    private static long _lastInterfaceRefresh;
+    private static (double usedGB, double totalGB, double pct) _cachedDisk;
+    private static long _lastDiskTick;
 
     /// <summary>Per-second network throughput (down, up) in KB/s across non-loopback interfaces.</summary>
     public static (double downKbps, double upKbps) Network()
     {
         try
         {
-            long rx = 0, tx = 0;
-            foreach (var ni in NetworkInterface.GetAllNetworkInterfaces())
-            {
-                if (ni.OperationalStatus != OperationalStatus.Up || ni.NetworkInterfaceType == NetworkInterfaceType.Loopback) continue;
-                var st = ni.GetIPv4Statistics();
-                rx += st.BytesReceived; tx += st.BytesSent;
-            }
             var now = Environment.TickCount64;
+            // NetworkInterface.GetAllNetworkInterfaces() queries Windows IP Helper API (GetAdaptersAddresses).
+            // Calling it every 2s stalls on machines with virtual/VPN/cellular dongle adapters.
+            // Caching the adapter list and only querying byte statistics avoids periodic ~15s OS hangs.
+            if (_cachedInterfaces == null || now - _lastInterfaceRefresh > 60_000)
+            {
+                try
+                {
+                    _cachedInterfaces = NetworkInterface.GetAllNetworkInterfaces()
+                        .Where(ni => ni.OperationalStatus == OperationalStatus.Up &&
+                                     ni.NetworkInterfaceType != NetworkInterfaceType.Loopback)
+                        .ToArray();
+                    _lastInterfaceRefresh = now;
+                }
+                catch
+                {
+                    _cachedInterfaces ??= Array.Empty<NetworkInterface>();
+                }
+            }
+
+            long rx = 0, tx = 0;
+            foreach (var ni in _cachedInterfaces)
+            {
+                try
+                {
+                    var st = ni.GetIPv4Statistics();
+                    rx += st.BytesReceived; tx += st.BytesSent;
+                }
+                catch { }
+            }
+
             double down = 0, up = 0;
             if (_prevNetTick != 0)
             {
@@ -60,14 +87,18 @@ public static class SystemMetrics
 
     public static (double usedGB, double totalGB, double pct) Disk()
     {
+        var now = Environment.TickCount64;
+        if (_cachedDisk.totalGB > 0 && now - _lastDiskTick < 10_000) return _cachedDisk;
         try
         {
             var d = new DriveInfo(Path.GetPathRoot(Environment.SystemDirectory) ?? "C:\\");
             var total = d.TotalSize / 1073741824.0;
             var used = (d.TotalSize - d.TotalFreeSpace) / 1073741824.0;
-            return (used, total, total > 0 ? used / total * 100.0 : 0);
+            _cachedDisk = (used, total, total > 0 ? used / total * 100.0 : 0);
+            _lastDiskTick = now;
+            return _cachedDisk;
         }
-        catch { return (0, 0, 0); }
+        catch { return _cachedDisk; }
     }
 
     private static ulong ToULong(FILETIME f) => ((ulong)(uint)f.dwHighDateTime << 32) | (uint)f.dwLowDateTime;
